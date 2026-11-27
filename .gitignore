@@ -1,0 +1,11 @@
+node_modules
+dist
+.vite
+.DS_Store
+*.local
+.env
+backend/data
+.tools
+cloudflared.log
+cloudflared.log.err
+public-url.txt
