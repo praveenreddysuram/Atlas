@@ -1,0 +1,13 @@
+{
+  "name": "atlas-ai-local",
+  "private": true,
+  "type": "module",
+  "scripts": {
+    "setup:features": "node scripts/setup-features.mjs",
+    "start": "node scripts/local.mjs",
+    "setup:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-local.ps1"
+  },
+  "engines": {
+    "node": ">=24.12.0"
+  }
+}

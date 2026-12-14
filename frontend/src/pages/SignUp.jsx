@@ -1,3 +1,4 @@
+import { useAuth } from '../AuthContext.jsx'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { authApi } from '../api.js'
@@ -8,19 +9,17 @@ import PasswordInput from '../components/PasswordInput.jsx'
 const initialValues = { name: '', email: '', password: '', confirmPassword: '' }
 
 const SignUp = () => {
+  const { setUser } = useAuth()
   const [values, setValues] = useState(initialValues)
   const [errors, setErrors] = useState({})
-  const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
-  const [createdUser, setCreatedUser] = useState(null)
 
   const handleChange = (event) => {
     const { name, value } = event.target
     setValues((current) => ({ ...current, [name]: value }))
     setErrors((current) => ({ ...current, [name]: '' }))
     setFormError('')
-    setSubmitted(false)
   }
 
   const handleSubmit = async (event) => {
@@ -28,9 +27,10 @@ const SignUp = () => {
     const nextErrors = {}
 
     if (!values.name.trim()) nextErrors.name = 'Name is required.'
+    else if (values.name.trim().length > 80) nextErrors.name = 'Name is too long.'
 
     if (!values.email.trim()) nextErrors.email = 'Email is required.'
-    else if (!/^\S+@\S+\.\S+$/.test(values.email))
+    else if (!/^\S+@\S+\.\S+$/.test(values.email.trim()))
       nextErrors.email = 'Enter a valid email address.'
 
     if (values.password.length < 8)
@@ -39,8 +39,9 @@ const SignUp = () => {
     if (values.confirmPassword !== values.password)
       nextErrors.confirmPassword = 'Passwords do not match.'
 
+    if (new TextEncoder().encode(values.password).length > 72) nextErrors.password = 'Use at most 72 UTF-8 bytes for your password.'
+    if (values.email.trim().length > 254) nextErrors.email = 'Email is too long.'
     setErrors(nextErrors)
-    setSubmitted(false)
 
     if (Object.keys(nextErrors).length > 0) return
 
@@ -49,8 +50,7 @@ const SignUp = () => {
 
     try {
       const data = await authApi.register(values)
-      setCreatedUser(data.user)
-      setSubmitted(true)
+      setUser(data.user)
       setValues(initialValues)
     } catch (error) {
       if (error.data?.errors) setErrors(error.data.errors)
@@ -62,8 +62,8 @@ const SignUp = () => {
 
   return (
     <AuthLayout
-      title="Create your account"
-      subtitle="Get started free. No credit card needed."
+      title="Your next idea starts here"
+      subtitle="Create an Atlas AI account to save your conversations."
       footer={
         <>
           Already have an account? <Link to="/signin">Sign in</Link>
@@ -99,7 +99,7 @@ const SignUp = () => {
           id="password"
           label="Password"
           error={errors.password}
-          hint="At least 8 characters."
+          hint="At least 8 characters; at most 72 UTF-8 bytes."
         >
           <PasswordInput
             id="password"
@@ -127,20 +127,12 @@ const SignUp = () => {
           </p>
         )}
 
-        {submitted && (
-          <p className="form-success" role="status">
-            Account created for {createdUser?.email}. You can sign in now.
-          </p>
-        )}
 
         <button className="primary-button" type="submit" disabled={submitting}>
           {submitting ? 'Creating account…' : 'Create account'}
         </button>
 
-        <p className="terms">
-          By continuing, you agree to our <a href="#terms">Terms</a> and{' '}
-          <a href="#privacy">Privacy Policy</a>.
-        </p>
+
       </form>
     </AuthLayout>
   )

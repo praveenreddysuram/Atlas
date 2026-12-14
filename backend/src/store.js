@@ -1,87 +1,72 @@
+import './config.js'
 import { randomUUID } from 'node:crypto'
-import { mkdir, readFile, rename, writeFile } from 'node:fs/promises'
+import { mkdirSync, existsSync, readFileSync } from 'node:fs'
 import path from 'node:path'
 import { fileURLToPath } from 'node:url'
+import { DatabaseSync, backup } from 'node:sqlite'
 
-const DATA_FILE = process.env.DATA_FILE
-  ? path.resolve(process.env.DATA_FILE)
-  : fileURLToPath(new URL('../data/users.json', import.meta.url))
+const databaseFile = path.resolve(process.env.DATABASE_FILE || fileURLToPath(new URL('../data/auth.sqlite', import.meta.url)))
+mkdirSync(path.dirname(databaseFile), { recursive: true })
+export const db = new DatabaseSync(databaseFile)
+db.exec(`PRAGMA busy_timeout=5000; PRAGMA journal_mode=WAL; PRAGMA foreign_keys=ON;
+  CREATE TABLE IF NOT EXISTS users (id TEXT PRIMARY KEY, name TEXT NOT NULL,
+    email TEXT NOT NULL COLLATE NOCASE UNIQUE, passwordHash TEXT NOT NULL, createdAt TEXT NOT NULL);
+  CREATE TABLE IF NOT EXISTS sessions (id TEXT PRIMARY KEY, userId TEXT NOT NULL REFERENCES users(id), expiresAt INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS attempts (ip TEXT PRIMARY KEY, count INTEGER NOT NULL, resetAt INTEGER NOT NULL);
+  CREATE TABLE IF NOT EXISTS migrations (name TEXT PRIMARY KEY);`)
 
+// Import once, transactionally. Never modify or delete the original JSON file.
+const legacyFile = path.resolve(process.env.DATA_FILE || fileURLToPath(new URL('../data/users.json', import.meta.url)))
+if (existsSync(legacyFile) && !db.prepare('SELECT 1 FROM migrations WHERE name=?').get('legacy-json')) {
+  const legacy = JSON.parse(readFileSync(legacyFile, 'utf8'))
+  if (!legacy || !Array.isArray(legacy.users) || legacy.users.some(u =>
+    !u || ['id', 'name', 'email', 'passwordHash', 'createdAt'].some(k => typeof u[k] !== 'string' || !u[k]))) {
+    throw new Error('Invalid legacy user store. Restore a valid backup before starting.')
+  }
+  db.exec('BEGIN IMMEDIATE')
+  try {
+    if (!db.prepare('SELECT 1 FROM migrations WHERE name=?').get('legacy-json')) {
+    const insert = db.prepare('INSERT INTO users VALUES (?,?,?,?,?)')
+    for (const u of legacy.users) insert.run(u.id, u.name, u.email.trim().toLowerCase(), u.passwordHash, u.createdAt)
+    db.prepare('INSERT INTO migrations VALUES (?)').run('legacy-json')
+    }
+    db.exec('COMMIT')
+  } catch (error) { db.exec('ROLLBACK'); throw error }
+}
 export class DuplicateEmailError extends Error {
-  constructor() {
-    super('An account with that email already exists.')
-    this.name = 'DuplicateEmailError'
-  }
+  constructor() { super('An account with that email already exists.'); this.name = 'DuplicateEmailError' }
 }
-
-let writeChain = Promise.resolve()
-
-async function readStore() {
-  let raw
-  try {
-    raw = await readFile(DATA_FILE, 'utf8')
-  } catch (error) {
-    if (error.code === 'ENOENT') return { users: [] }
-    throw error
-  }
-  if (!raw.trim()) return { users: [] }
-
-  try {
-    const parsed = JSON.parse(raw)
-    return { users: Array.isArray(parsed.users) ? parsed.users : [] }
-  } catch (error) {
-    throw new Error(`Could not read user store: ${error.message}`)
-  }
+export function findUserByEmail(email) { return db.prepare('SELECT * FROM users WHERE email=?').get(email) || null }
+export function findUserById(id) { return db.prepare('SELECT * FROM users WHERE id=?').get(id) || null }
+export function createUser({ name, email, passwordHash }) {
+  const user = { id: randomUUID(), name, email, passwordHash, createdAt: new Date().toISOString() }
+  try { db.prepare('INSERT INTO users VALUES (?,?,?,?,?)').run(user.id, name, email, passwordHash, user.createdAt) }
+  catch (error) { if (findUserByEmail(email)) throw new DuplicateEmailError(); throw error }
+  return user
 }
-
-async function writeStore(store) {
-  await mkdir(path.dirname(DATA_FILE), { recursive: true })
-  const tempFile = `${DATA_FILE}.${randomUUID()}.tmp`
-  await writeFile(tempFile, JSON.stringify(store, null, 2), 'utf8')
-  await rename(tempFile, DATA_FILE)
-}
-
-function serializeWrite(task) {
-  const result = writeChain.then(task, task)
-  writeChain = result.catch(() => {})
-  return result
-}
-
-export async function findUserByEmail(email) {
-  const store = await readStore()
-  return store.users.find((user) => user.email.toLowerCase() === email.toLowerCase()) || null
-}
-
-export async function findUserById(id) {
-  const store = await readStore()
-  return store.users.find((user) => user.id === id) || null
-}
-
-export async function createUser({ name, email, passwordHash }) {
-  return serializeWrite(async () => {
-    const store = await readStore()
-
-    if (store.users.some((user) => user.email.toLowerCase() === email.toLowerCase())) {
-      throw new DuplicateEmailError()
-    }
-
-    const user = {
-      id: randomUUID(),
-      name,
-      email,
-      passwordHash,
-      createdAt: new Date().toISOString(),
-    }
-
-    store.users.push(user)
-    await writeStore(store)
-    return user
-  })
-}
-
 export function publicUser(user) {
   if (!user) return null
-
   const { id, name, email, createdAt } = user
   return { id, name, email, createdAt }
 }
+export function createSession(userId, seconds) {
+  const id = randomUUID()
+  db.prepare('INSERT INTO sessions VALUES (?,?,?)').run(id, userId, Date.now() + seconds * 1000)
+  return id
+}
+export function sessionExists(id, userId) {
+  return !!db.prepare('SELECT 1 FROM sessions WHERE id=? AND userId=? AND expiresAt>?').get(id, userId, Date.now())
+}
+export function revokeSession(id) { db.prepare('DELETE FROM sessions WHERE id=?').run(id) }
+export function consumeAttempt(ip, windowMs) {
+  const now = Date.now()
+  return db.prepare(`INSERT INTO attempts VALUES (?,1,?) ON CONFLICT(ip) DO UPDATE SET
+    count=CASE WHEN resetAt<=? THEN 1 ELSE count+1 END,
+    resetAt=CASE WHEN resetAt<=? THEN excluded.resetAt ELSE resetAt END RETURNING count,resetAt`).get(ip, now + windowMs, now, now)
+}
+const cleanup = setInterval(() => {
+  db.prepare('DELETE FROM attempts WHERE resetAt<=?').run(Date.now())
+  db.prepare('DELETE FROM sessions WHERE expiresAt<=?').run(Date.now())
+}, 60000)
+cleanup.unref()
+export function backupStore(destination) { return backup(db, destination) }

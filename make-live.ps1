@@ -14,18 +14,29 @@ if (-not (Test-Path $envFile)) {
 
 $envContent = Get-Content $envFile -Raw
 if ($envContent -match 'JWT_SECRET=(dev-only-change-me|replace-with-a-long-random-string)') {
-  $bytes = [byte[]](1..32 | ForEach-Object { Get-Random -Minimum 0 -Maximum 256 })
+  $bytes = New-Object byte[] 32
+  $rng = [System.Security.Cryptography.RandomNumberGenerator]::Create()
+  $rng.GetBytes($bytes)
+  $rng.Dispose()
   $secret = [Convert]::ToBase64String($bytes)
   $envContent = $envContent -replace 'JWT_SECRET=.*', "JWT_SECRET=$secret"
   Set-Content -Path $envFile -Value $envContent -Encoding utf8
   Write-Host 'Generated a new JWT_SECRET in .env'
 }
 
+if ($envContent -match '(?m)^COOKIE_SECURE=') {
+  $envContent = $envContent -replace '(?m)^COOKIE_SECURE=.*', 'COOKIE_SECURE=true'
+} else { $envContent += "`nCOOKIE_SECURE=true`n" }
+Set-Content -LiteralPath $envFile -Value $envContent -Encoding utf8
+
 $webPort = 5173
 if ($envContent -match 'WEB_PORT=(\d+)') { $webPort = [int]$Matches[1] }
 
 Write-Host 'Starting frontend + backend with Docker Compose...'
-docker compose up -d --build
+docker compose up -d --build --wait
+if ($LASTEXITCODE -ne 0) { throw 'Docker Compose failed; tunnel was not started.' }
+$health = Invoke-RestMethod -Uri "http://localhost:$webPort/api/health" -TimeoutSec 10
+if (-not $health.ok) { throw 'API readiness check failed.' }
 
 New-Item -ItemType Directory -Force $toolsDir | Out-Null
 
@@ -67,6 +78,14 @@ while ((Get-Date) -lt $deadline -and -not $publicUrl) {
 if (-not $publicUrl) {
   throw 'Tunnel started but no public URL was found. Check cloudflared.log and cloudflared.log.err.'
 }
+
+$envContent = Get-Content -LiteralPath $envFile -Raw
+if ($envContent -match '(?m)^APP_ORIGIN=') {
+  $envContent = $envContent -replace '(?m)^APP_ORIGIN=.*', "APP_ORIGIN=$publicUrl"
+} else { $envContent += "`nAPP_ORIGIN=$publicUrl`n" }
+Set-Content -LiteralPath $envFile -Value $envContent -Encoding utf8
+docker compose up -d --wait backend
+if ($LASTEXITCODE -ne 0) { throw 'Could not configure the public origin.' }
 
 Set-Content -Path $urlFile -Value $publicUrl -Encoding utf8
 Write-Host ''

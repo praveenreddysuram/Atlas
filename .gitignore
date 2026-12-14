@@ -9,3 +9,9 @@ backend/data
 cloudflared.log
 cloudflared.log.err
 public-url.txt
+
+frontend/test-results/
+frontend/playwright-report/
+frontend/.e2e-data/
+
+data/

@@ -1,34 +1,9 @@
-const BrandPanel = () => {
-  return (
-    <aside className="brand-panel">
-      <div className="brand-logo">
-        <span className="logo-mark" aria-hidden="true">
-          A
-        </span>
-        <span>atlas</span>
-      </div>
-
-      <div className="brand-copy">
-        <h2>Everything you need, in one calm place.</h2>
-        <p>
-          Organize your work, keep your team in sync, and move faster with a
-          simple workspace built for focus.
-        </p>
-      </div>
-
-      <div className="brand-testimonial">
-        <div className="avatar-row" aria-hidden="true">
-          <span>JD</span>
-          <span>MK</span>
-          <span>RS</span>
-        </div>
-        <p>“We set up in minutes and never looked back.”</p>
-        <small>Trusted by 2,000+ teams</small>
-      </div>
-
-      <div className="brand-grid" aria-hidden="true" />
-    </aside>
-  )
+import { Link } from 'react-router-dom'
+export default function BrandPanel() {
+  return <aside className="brand-panel">
+    <Link to="/" className="brand-logo"><span className="logo-mark">A</span><span>Atlas AI</span></Link>
+    <div className="brand-copy"><p className="brand-eyebrow">A SPACE FOR YOUR CURIOSITY</p><h2>Big ideas start<br/>with a conversation.</h2><p>Your thinking partner for writing, learning, coding, and figuring out what comes next.</p></div>
+    <div className="brand-bottom">A little curiosity. A world of possibilities.</div>
+    <div className="brand-grid" aria-hidden="true" />
+  </aside>
 }
-
-export default BrandPanel

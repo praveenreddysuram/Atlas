@@ -1,41 +1,32 @@
-# Make the UI live
+> This file describes the optional cloud deployment only. Docker Compose explicitly uses OpenAI and requires its API key. It cannot run the Windows model server. For local inference use `npm start` from the project root; see README.md. Do not set AI_PROVIDER=local in this Compose stack.
 
-## Quick public URL (temporary)
+# Atlas AI deployment
 
-From this folder, run:
+Use Node.js 24.12+ or the included Node 24 containers. Production refuses missing/placeholder signing secrets and requires COOKIE_SECURE=true.
 
-```powershell
-powershell -ExecutionPolicy Bypass -File .\make-live.ps1
-```
+1. Copy `.env.example` to `.env`.
+2. Generate JWT_SECRET with `node -e "console.log(require('node:crypto').randomBytes(32).toString('hex'))"` and put the result in `.env`.
+3. Set OPENAI_API_KEY in the root `.env` for Docker, and optionally OPENAI_MODEL. The key is passed only to the backend. Then set APP_ORIGIN to the exact public HTTPS origin (no trailing slash), and retain COOKIE_SECURE=true.
+4. Put the frontend behind your HTTPS reverse proxy and run `docker compose up -d --build --wait`.
 
-The script:
+Only the frontend port is published. The backend trusts the fixed Nginx address on the private Compose network; Nginx replaces forwarded IP headers. If subnet 172.30.42.0/24 conflicts with your infrastructure, change both static addresses, the subnet and TRUSTED_PROXIES together.
 
-1. Replaces the placeholder `JWT_SECRET` in `.env` if needed
-2. Starts `frontend` + `backend` with Docker Compose
-3. Downloads `cloudflared` into `.tools/`
-4. Opens a public HTTPS tunnel to `http://localhost:5173`
-5. Prints the public URL and saves it to `public-url.txt`
+The root `.env` configures Compose; `backend/.env` configures direct Node execution. Production cookies need HTTPS. For plain HTTP local development use the documented Node/Vite setup, not the production containers.
 
-Example result:
+## Temporary public URL
 
-```text
-UI is live at: https://something-random.trycloudflare.com
-```
-
-This URL works while your computer is on and the script/tunnel is running. It changes when you restart the tunnel.
-
-## Stop it
+With Docker running, execute:
 
 ```powershell
-Get-Process cloudflared -ErrorAction SilentlyContinue | Stop-Process -Force
-docker compose down
+powershell -ExecutionPolicy Bypass -File ./make-live.ps1
 ```
 
-## Permanent deployment
+The script generates a secret for recognized placeholders, enables secure cookies, checks Docker startup and API readiness, opens a Cloudflare tunnel, and configures its exact origin. It downloads cloudflared on first use. Keep the computer running. The URL changes when the tunnel restarts.
 
-For a permanent URL, deploy to a host such as Render, Railway, Fly.io, Vercel/Netlify (frontend only), or your own VPS. You will need an account and the host's CLI/token. The two containers are already prepared:
+The tunnel is for demonstrations: requests arriving through the same upstream share the IP rate limit. A permanent proxy deployment must securely configure its real-client-IP handling rather than trust arbitrary browser headers.
 
-- `frontend/` — Nginx on port `80`
-- `backend/` — Express on port `3001`
+Stop your tunnel process and run `docker compose down`. Avoid `docker compose down -v` unless you intend to delete the database volume. Back up the database before upgrades; see README.md.
 
-Remember to set a real `JWT_SECRET` and use HTTPS (`COOKIE_SECURE=true`) in production.
+Do not deploy the frontend alone without routing `/api` to the backend on the same origin. Configure backups, monitoring, and real account recovery before serving accounts that need those operational guarantees.
+
+The Nginx API proxy disables response buffering and allows 120 seconds for streamed replies. Configure any upstream HTTPS proxy to preserve streaming too. SQLite storage includes conversations; back up the full database.

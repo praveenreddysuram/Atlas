@@ -1,3 +1,4 @@
+import { useAuth } from '../AuthContext.jsx'
 import { useState } from 'react'
 import { Link } from 'react-router-dom'
 import { authApi } from '../api.js'
@@ -5,22 +6,20 @@ import AuthLayout from '../components/AuthLayout.jsx'
 import FormField from '../components/FormField.jsx'
 import PasswordInput from '../components/PasswordInput.jsx'
 
-const initialValues = { email: '', password: '' }
+const initialValues = { email: '', password: '', remember: false }
 
 const SignIn = () => {
+  const { setUser } = useAuth()
   const [values, setValues] = useState(initialValues)
   const [errors, setErrors] = useState({})
-  const [submitted, setSubmitted] = useState(false)
   const [submitting, setSubmitting] = useState(false)
   const [formError, setFormError] = useState('')
-  const [user, setUser] = useState(null)
 
   const handleChange = (event) => {
-    const { name, value } = event.target
-    setValues((current) => ({ ...current, [name]: value }))
+    const { name, value, type, checked } = event.target
+    setValues((current) => ({ ...current, [name]: type === 'checkbox' ? checked : value }))
     setErrors((current) => ({ ...current, [name]: '' }))
     setFormError('')
-    setSubmitted(false)
   }
 
   const handleSubmit = async (event) => {
@@ -28,13 +27,14 @@ const SignIn = () => {
     const nextErrors = {}
 
     if (!values.email.trim()) nextErrors.email = 'Email is required.'
-    else if (!/^\S+@\S+\.\S+$/.test(values.email))
+    else if (!/^\S+@\S+\.\S+$/.test(values.email.trim()))
       nextErrors.email = 'Enter a valid email address.'
 
     if (!values.password) nextErrors.password = 'Password is required.'
 
+    if (new TextEncoder().encode(values.password).length > 72) nextErrors.password = 'Use at most 72 UTF-8 bytes for your password.'
+    if (values.email.trim().length > 254) nextErrors.email = 'Email is too long.'
     setErrors(nextErrors)
-    setSubmitted(false)
 
     if (Object.keys(nextErrors).length > 0) return
 
@@ -44,7 +44,6 @@ const SignIn = () => {
     try {
       const data = await authApi.login(values)
       setUser(data.user)
-      setSubmitted(true)
     } catch (error) {
       if (error.data?.errors) setErrors(error.data.errors)
       setFormError(error.message)
@@ -53,24 +52,10 @@ const SignIn = () => {
     }
   }
 
-  const handleSignOut = async () => {
-    try {
-      await authApi.logout()
-    } catch {
-      // Clear the local session even if the request fails.
-    }
-
-    setUser(null)
-    setSubmitted(false)
-    setValues(initialValues)
-    setErrors({})
-    setFormError('')
-  }
-
   return (
     <AuthLayout
-      title="Sign in to your account"
-      subtitle="Enter your details below to continue."
+      title="Sign in to Atlas AI"
+      subtitle="Your ideas and conversations, right where you left them."
       footer={
         <>
           Don&apos;t have an account? <Link to="/signup">Create one</Link>
@@ -100,12 +85,10 @@ const SignIn = () => {
 
         <div className="form-row">
           <label className="checkbox-label">
-            <input type="checkbox" name="remember" />
+            <input type="checkbox" name="remember" checked={values.remember} onChange={handleChange} />
             <span>Remember me</span>
           </label>
-          <a href="#reset" className="text-link">
-            Forgot password?
-          </a>
+
         </div>
 
         {formError && (
@@ -114,14 +97,6 @@ const SignIn = () => {
           </p>
         )}
 
-        {submitted && (
-          <div className="form-success" role="status">
-            <span>Signed in as {user?.name}. Your session is ready.</span>
-            <button type="button" className="text-button" onClick={handleSignOut}>
-              Sign out
-            </button>
-          </div>
-        )}
 
         <button className="primary-button" type="submit" disabled={submitting}>
           {submitting ? 'Signing in…' : 'Sign in'}

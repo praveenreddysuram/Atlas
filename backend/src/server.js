@@ -1,42 +1,46 @@
+import { startModel, stopModel } from './models.js'
+import { chatRouter } from './chats.js'
+import { port as PORT, trustedProxies } from './config.js'
 import cookieParser from 'cookie-parser'
 import bcrypt from 'bcryptjs'
 import express from 'express'
 
-import { clearAuthCookie, getTokenFromRequest, setAuthCookie, signToken, verifyToken } from './auth.js'
-import { createUser, DuplicateEmailError, findUserByEmail, findUserById, publicUser } from './store.js'
+import { clearAuthCookie, getTokenFromRequest, setAuthCookie, signToken, verifyToken, revokeToken } from './auth.js'
+import { db, consumeAttempt, createUser, DuplicateEmailError, findUserByEmail, findUserById, publicUser } from './store.js'
 import { parseLogin, parseRegister } from './validate.js'
 
-const app = express()
-const PORT = Number(process.env.PORT || 3001)
+export const app = express()
 const BCRYPT_ROUNDS = 10
 const startedAt = Date.now()
 
 app.disable('x-powered-by')
-app.set('trust proxy', 1)
+app.set('trust proxy', trustedProxies)
+app.use('/api/chats/dictate', express.json({limit:'3mb'}))
+app.use('/api/chats/temporary', express.json({limit:'512kb'}))
+app.use('/api/chats/:id/messages', express.json({limit:'64kb'}))
+app.use('/api/chats/restore', express.json({ limit: '10mb' }))
+app.use('/api/chats/:id/documents', express.json({ limit: '8mb' }))
 app.use(express.json({ limit: '20kb' }))
 app.use(cookieParser())
 
-const attempts = new Map()
-
+app.use('/api', (req, res, next) => {
+  res.set('Cache-Control', 'no-store')
+  res.set('X-Content-Type-Options', 'nosniff')
+  // Same-origin browser requests only; non-browser API clients may omit Origin.
+  if (!['GET', 'HEAD', 'OPTIONS'].includes(req.method) && req.get('origin')) {
+    const expected = process.env.APP_ORIGIN || `${req.protocol}://${req.get('host')}`
+    if (req.get('origin') !== expected) return res.status(403).json({ error: 'Origin not allowed.' })
+  }
+  next()
+})
 function rateLimit({ max, windowMs }) {
   return (req, res, next) => {
-    const key = req.ip || 'unknown'
-    const now = Date.now()
-    const entry = attempts.get(key) || { count: 0, resetAt: now + windowMs }
-
-    if (now > entry.resetAt) {
-      entry.count = 0
-      entry.resetAt = now + windowMs
-    }
-
-    entry.count += 1
-    attempts.set(key, entry)
-
+    const entry = consumeAttempt(req.ip || 'unknown', windowMs)
     if (entry.count > max) {
+      res.set('Retry-After', String(Math.max(1, Math.ceil((entry.resetAt - Date.now()) / 1000))))
       return res.status(429).json({ error: 'Too many attempts. Please try again later.' })
     }
-
-    return next()
+    next()
   }
 }
 
@@ -46,7 +50,7 @@ const healthHandler = (req, res) => {
   res.json({
     ok: true,
     status: 'healthy',
-    service: 'auth-ui-api',
+    service: 'atlas-ai-api',
     uptimeSeconds: Math.floor((Date.now() - startedAt) / 1000),
     timestamp: new Date().toISOString(),
   })
@@ -75,7 +79,8 @@ app.post('/api/auth/register', authRateLimit, async (req, res, next) => {
       throw error
     }
 
-    setAuthCookie(res, signToken(user))
+    revokeToken(getTokenFromRequest(req))
+    setAuthCookie(res, signToken(user, value.remember), value.remember)
 
     return res.status(201).json({
       message: 'Account created.',
@@ -101,7 +106,8 @@ app.post('/api/auth/login', authRateLimit, async (req, res, next) => {
       return res.status(401).json({ error: 'Invalid email or password.' })
     }
 
-    setAuthCookie(res, signToken(user))
+    revokeToken(getTokenFromRequest(req))
+    setAuthCookie(res, signToken(user, value.remember), value.remember)
 
     return res.json({
       message: 'Signed in.',
@@ -113,6 +119,7 @@ app.post('/api/auth/login', authRateLimit, async (req, res, next) => {
 })
 
 app.post('/api/auth/logout', (req, res) => {
+  revokeToken(getTokenFromRequest(req))
   clearAuthCookie(res)
   res.json({ message: 'Signed out.' })
 })
@@ -138,20 +145,42 @@ app.get('/api/auth/me', async (req, res, next) => {
   }
 })
 
+app.patch('/api/auth/me', (req, res) => {
+  const token = getTokenFromRequest(req)
+  const payload = token && verifyToken(token)
+  if (!payload || !findUserById(payload.sub)) return res.status(401).json({ error: 'Please sign in first.' })
+  const name = typeof req.body?.name === 'string' ? req.body.name.trim() : ''
+  if (name.length < 2 || name.length > 80) return res.status(400).json({ error: 'Use a name between 2 and 80 characters.' })
+  db.prepare('UPDATE users SET name=? WHERE id=?').run(name, payload.sub)
+  res.json({ user: publicUser(findUserById(payload.sub)) })
+})
+
+app.use('/api/chats', chatRouter)
+
 app.use('/api', (req, res) => {
   res.status(404).json({ error: 'API route not found.' })
 })
 
 app.use((error, req, res, next) => {
-  console.error('[api]', error)
+  if (error.type === 'entity.too.large') return res.status(413).json({ error: 'Request body is too large.' })
 
   if (error.type === 'entity.parse.failed') {
     return res.status(400).json({ error: 'Invalid JSON body.' })
   }
 
+  if (error.status >= 400 && error.status < 500) return res.status(error.status).json({ error: 'Invalid request.' })
+  console.error('[api]', error.message)
   return res.status(500).json({ error: 'Something went wrong on the server.' })
 })
 
-app.listen(PORT, '0.0.0.0', () => {
-  console.log(`Auth API listening on http://localhost:${PORT}`)
+export const server = app.listen(PORT, process.env.BIND_HOST || '127.0.0.1', (error) => {
+  if (error) {
+    console.error(`Could not start API on port ${PORT}: ${error.message}`)
+    process.exitCode = 1
+    return
+  }
+  console.log(`Auth API listening on http://localhost:${server.address().port}`)
 })
+
+startModel().catch(error => console.error('Local model:', error.message))
+for (const signal of ['SIGINT', 'SIGTERM']) process.on(signal, () => { stopModel(); server.close(); process.exit(0) })

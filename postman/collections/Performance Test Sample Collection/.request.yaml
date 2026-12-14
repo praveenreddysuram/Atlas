@@ -1,5 +1,5 @@
 $kind: http-request
-name: ""
+name: "Login"
 url: http://localhost:3001/api/auth/login
 method: POST
 headers:
@@ -8,9 +8,7 @@ body:
   type: json
   content: |-
     {
-      "name": "John Doe",
       "email": "john.doe@example.com",
-      "password": "password123",
-      "confirmPassword": "password123"
+      "password": "password123"
     }
 order: 1000
