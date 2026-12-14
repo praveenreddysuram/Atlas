@@ -20,7 +20,7 @@ export function usePreferences(userId) {
   return [preferences, changePreferences]
 }
 
-export default function WorkspacePanel({ section, onClose, preferences, changePreferences, status, chats, onRestored, onStatus, busy }) {
+export default function WorkspacePanel({ extras, section, onClose, preferences, changePreferences, status, chats, onRestored, onStatus, busy }) {
   const { user, setUser } = useAuth()
   const dialog = useRef(null)
   const [name, setName] = useState(user?.name || '')
@@ -50,7 +50,7 @@ export default function WorkspacePanel({ section, onClose, preferences, changePr
       <button className="send-button" disabled={saving || name.trim() === user.name}>{saving ? 'Saving...' : 'Save profile'}</button>
     </form> : <p>Sign in to view your profile.</p> : <div className="settings-sections">
       <section><h3>Appearance</h3><ThemePicker /><label className="setting-field">Chat text size<select value={preferences.textSize} onChange={event => changePreferences({ textSize: event.target.value })}><option value="standard">Standard</option><option value="large">Large</option></select></label></section>
-      <section><h3>Writing messages</h3><label className="setting-toggle"><input type="checkbox" checked={preferences.enterToSend} onChange={event => changePreferences({ enterToSend: event.target.checked })} /> Enter to send</label><p>{preferences.enterToSend ? 'Enter sends your message. Shift + Enter adds a new line.' : 'Enter adds a new line. Use the Send button to submit.'}</p></section>
+      {extras}<section><h3>Writing messages</h3><label className="setting-toggle"><input type="checkbox" checked={preferences.enterToSend} onChange={event => changePreferences({ enterToSend: event.target.checked })} /> Enter to send</label><p>{preferences.enterToSend ? 'Enter sends your message. Shift + Enter adds a new line.' : 'Enter adds a new line. Use the Send button to submit.'}</p></section>
       {user && <AdvancedSettings onRestored={onRestored} onStatus={onStatus} busy={busy} />}
       <section><h3>Connection & storage</h3><p>{status?.provider === 'openai' ? 'Replies use OpenAI through your backend.' : 'Replies use the local model on your computer.'}</p><p>{status ? status.configured ? 'AI connection is configured.' : 'AI setup is required.' : 'Connection status is unavailable.'}</p><p>Chat history, pins, archives, and profile details are saved in the app database. Appearance and writing preferences are saved in this browser.</p></section>
     </div>}

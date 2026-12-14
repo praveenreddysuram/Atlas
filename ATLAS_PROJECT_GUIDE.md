@@ -342,3 +342,11 @@ Open **Chat tools** under New conversation after signing in. On mobile, first op
 ### Setup on another computer
 
 After installing backend and frontend dependencies and running the existing local runtime setup, run `npm run setup:features` in the project root. It downloads about 345 MB of local model files and verifies their SHA-256 checksums. This installation includes Xenova Whisper Tiny English, Xenova all-MiniLM-L6-v2 and ggml-org SmolVLM 256M Instruct Q8 with its vision projector. Normal inference uses local files. On this computer these models are already installed. Use `npm start` as usual.
+
+## Personalization, canvas and desktop access
+
+Settings includes response style, reply language, chat font, background pattern and pattern colour. Reply language applies to generated answers. The interface and voice dictation use English. The usage dashboard measures elapsed time from sending a regular prompt to the completion event, including title generation. It groups the last 500 measured turns by model in this browser.
+
+Use Open canvas below a saved reply to edit a document or code alongside the chat and download it as Markdown. Each reply has its own editor. Summary opens a selection of key sentences from the complete saved conversation. Canvas edits and Helpful or Unhelpful ratings are stored for the signed-in account in this browser. Use the sidebar toggle on desktop and Latest reply after scrolling up.
+
+On Windows the Atlas AI Assistant desktop shortcut starts local services and opens an Edge app window. It requires the installed project dependencies and models. Closing the window leaves the local services running for the next launch. To recreate the shortcut after moving the project, run npm run desktop:install from its new location.

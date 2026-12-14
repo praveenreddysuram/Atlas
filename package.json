@@ -5,7 +5,8 @@
   "scripts": {
     "setup:features": "node scripts/setup-features.mjs",
     "start": "node scripts/local.mjs",
-    "setup:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-local.ps1"
+    "setup:local": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/setup-local.ps1",
+    "desktop:install": "powershell -NoProfile -ExecutionPolicy Bypass -File scripts/install-desktop.ps1"
   },
   "engines": {
     "node": ">=24.12.0"

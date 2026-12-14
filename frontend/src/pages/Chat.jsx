@@ -1,3 +1,4 @@
+import { Options, Canvas, summarize } from '../components/Extras.jsx'
 import hljs from 'highlight.js/lib/common'
 import 'highlight.js/styles/github-dark.css'
 import { Studio, useStudio } from '../components/Studio.jsx'
@@ -74,6 +75,9 @@ export default function Chat() {
   const searchBox = useRef(null)
   const documentVersion = useRef(0)
   const studio = useStudio(userId)
+  const [canvas,setCanvas]=useState(null)
+  const [away,setAway]=useState(false)
+  const stylePrompt=[studio.assistant,studio.state.style && studio.state.style!=='Automatic' && 'Use a '+studio.state.style+' response style.',studio.state.language && studio.state.language!=='Automatic' && 'Reply in '+studio.state.language+'.'].filter(Boolean).join(' ')
   const [project,setProject] = useState('')
   const [temporary,setTemporary] = useState(false)
   const [draft, setDraft] = useState(()=>studio.state.drafts.new || '')
@@ -256,6 +260,7 @@ export default function Chat() {
     if (content.length > 8000) { setError('Please keep your message under 8,000 characters.'); return }
     followReply.current = true
     setBusy(true); setError('')
+    const started=performance.now()
     let attached = documents
     let previous = messages
     const controller = new AbortController()
@@ -267,7 +272,7 @@ export default function Chat() {
         const turns = [...previous, prompt]
         setDraft('')
         setMessages([...turns,{id:'pending-ai',role:'assistant',content:''}])
-        const {answer} = await chatApi.temporary(turns.slice(-21), studio.assistant, controller.signal)
+        const {answer} = await chatApi.temporary(turns.slice(-21), stylePrompt, controller.signal)
         setMessages([...turns,{id:crypto.randomUUID(),role:'assistant',content:answer}])
         return
       }
@@ -286,11 +291,12 @@ export default function Chat() {
       await chatApi.send(id, content, event => {
         if (event.type === 'delta') setMessages(current => current.map(m => m.id === 'pending-ai' ? { ...m, content: m.content + event.text } : m))
         if (event.type === 'done') {
+          studio.update(old=>({runs:[...(old.runs||[]),{ms:Math.round(performance.now()-started),messages:event.messages.length,model:status?.model || 'Atlas local'}].slice(-500)}))
           documentVersion.current++; setDocuments([]);
           setMessages([...previous.filter(m => !event.messages.some(n => n.id === m.id)), ...event.messages])
           setChats(current => [event.conversation, ...current.filter(c => c.id !== id)])
         }
-      }, controller.signal, attached.map(doc => doc.id), ...(studio.assistant || studio.state.memory ? [{memory:studio.state.memory,assistant:studio.assistant}] : []))
+      }, controller.signal, attached.map(doc => doc.id), ...(stylePrompt || studio.state.memory ? [{memory:studio.state.memory,assistant:stylePrompt}] : []))
     } catch (e) {
       setMessages(previous); setDraft(content)
       setError(e.name === 'AbortError' ? 'Reply stopped. Your message is ready to send again.' : e.message)
@@ -327,7 +333,7 @@ export default function Chat() {
     try { await navigator.clipboard.writeText(message.content); setCopied(message.id) }
     catch { setError('Could not copy. You can select the reply and copy it manually.') }
   }
-  return <div className="chat-shell" data-text-size={preferences.textSize}>
+  return <div className={'chat-shell'+(studio.state.collapsed?' sidebar-collapsed':'')} data-pattern={studio.state.background} data-font={studio.state.font} style={{'--pattern-color':studio.state.tint || '#84959a'}} data-text-size={preferences.textSize}>
     {mobileOpen && <button className="sidebar-scrim" aria-label="Close navigation" onClick={() => setMobileOpen(false)} />}
     <aside className={`chat-sidebar ${mobileOpen ? 'is-open' : ''}`}>
       <Link className="atlas-brand" to="/" onClick={newChat}><Mark small /><span>Atlas<span className="brand-ai">AI</span></span></Link>
@@ -367,11 +373,12 @@ export default function Chat() {
       {user ? <button className="signout-button" disabled={busy || signingOut} onClick={signOut}>{signingOut ? 'Signing out...' : 'Sign out'}</button> : <Link className="sidebar-signin" to="/signin">Sign in to Atlas</Link>}
     </aside>
     <main className="chat-main">
-      <header className="chat-topbar"><div className="topbar-left"><button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>Menu</button><span className="workspace-label">Personal workspace</span><span className="topbar-divider">/</span><strong>{temporary ? 'Temporary chat' : selected?.title || 'New conversation'}</strong></div>
-        <div className="chat-actions">{active && <select aria-label="Export conversation" value="" onChange={e => exportChat(e.target.value)}><option value="" disabled>Export chat</option><option value="markdown">Markdown (.md)</option><option value="text">Text (.txt)</option></select>}{user && <button className="model-status" onClick={retryStatus} title="Click to retry connection">{status?.state || (status?.configured ? 'ready' : 'checking')} · Retry</button>}</div>
+      <header className="chat-topbar"><div className="topbar-left"><button className="collapse-nav" aria-label="Toggle sidebar" onClick={()=>studio.update({collapsed:!studio.state.collapsed})}>☰</button><button className="mobile-menu" aria-label="Open navigation" onClick={() => setMobileOpen(true)}>Menu</button><span className="workspace-label">Personal workspace</span><span className="topbar-divider">/</span><strong>{temporary ? 'Temporary chat' : selected?.title || 'New conversation'}</strong></div>
+        <div className="chat-actions">{active && <button onClick={async()=>{try{const value=await summarize(active);setCanvas({id:active,value:studio.state.canvases?.[active + ":summary"] ?? value,source:"summary"})}catch(e){setError(e.message)}}}>Summary</button>}{active && <select aria-label="Export conversation" value="" onChange={e => exportChat(e.target.value)}><option value="" disabled>Export chat</option><option value="markdown">Markdown (.md)</option><option value="text">Text (.txt)</option></select>}{user && <button className="model-status" onClick={retryStatus} title="Click to retry connection">{status?.state || (status?.configured ? 'ready' : 'checking')} · Retry</button>}</div>
       </header>
       <div className="chat-scroll" ref={scrollArea} onScroll={e => {
         const area = e.currentTarget
+        setAway(area.scrollHeight-area.clientHeight-area.scrollTop>80)
         followReply.current = area.scrollHeight - area.clientHeight - area.scrollTop <= 80
       }}>
         {loading ? <div className="chat-loading" role="status">Opening conversation...</div> : messages.length === 0 ? <section className="chat-welcome">
@@ -382,11 +389,14 @@ export default function Chat() {
           <div className="starter-grid">{starters.map(([label, detail, prompt], i) => <button key={label} onClick={() => { setDraft(prompt); composer.current?.focus({ preventScroll: true }) }}><span className={`starter-symbol symbol-${i}`} aria-hidden="true">{['Aa', '+', '?', '</>'][i]}</span><strong>{label}</strong><span>{detail}</span></button>)}</div>
         </section> : <section className="message-list" aria-label="Chat messages">
           {nextBefore && <button type="button" disabled={busy || loadingOlder} onClick={loadOlder}>{loadingOlder ? 'Loading...' : 'Load earlier messages'}</button>}
-          {messages.map((m, index) => <article key={m.id} className={`chat-message ${m.role}`}><div className="message-author">{m.role === 'assistant' ? <Mark small /> : <span className="user-message-avatar">{user?.name?.slice(0, 1)}</span>}<strong>{m.role === 'assistant' ? 'Atlas AI' : 'You'}</strong></div>{!!m.attachments?.length && <div className="document-list" aria-label="Attached files">{m.attachments.map(file => <span key={file.id}>{file.downloadOnly ? <a href={'/api/chats/' + active + '/documents/' + file.id + '/download'} download>{file.name} (Download only)</a> : file.name}</span>)}</div>}<div className="message-content">{m.content ? <Markdown components={m.role === 'assistant' ? replyComponents : undefined} remarkPlugins={[remarkGfm]}>{m.content}</Markdown> : <span className="thinking" role="status">Thinking<span>...</span></span>}</div>{typeof m.id === 'number' && m.role === 'user' && <button className="copy-reply" disabled={busy || uploading} onClick={() => editMessage(m)}>Edit question</button>}{typeof m.id === 'number' && m.role === 'assistant' && messages[index - 1]?.role === 'user' && <button className="copy-reply" disabled={busy || uploading} onClick={e => send(e, messages[index - 1])}>Regenerate reply</button>}{m.role === 'assistant' && m.content && m.id !== 'pending-ai' && <button className="copy-reply" onClick={() => copy(m)}>{copied === m.id ? 'Copied' : 'Copy reply'}</button>}{m.role==='assistant' && m.content && m.id!=='pending-ai' && <Listen text={m.content} fail={setError}/>}</article>)}
+          {messages.map((m, index) => <article key={m.id} className={`chat-message ${m.role}`}><div className="message-author">{m.role === 'assistant' ? <Mark small /> : <span className="user-message-avatar">{user?.name?.slice(0, 1)}</span>}<strong>{m.role === 'assistant' ? 'Atlas AI' : 'You'}</strong></div>{!!m.attachments?.length && <div className="document-list" aria-label="Attached files">{m.attachments.map(file => <span key={file.id}>{file.downloadOnly ? <a href={'/api/chats/' + active + '/documents/' + file.id + '/download'} download>{file.name} (Download only)</a> : file.name}</span>)}</div>}<div className="message-content">{m.content ? <Markdown components={m.role === 'assistant' ? replyComponents : undefined} remarkPlugins={[remarkGfm]}>{m.content}</Markdown> : <span className="thinking" role="status">Thinking<span>...</span></span>}</div>{typeof m.id === 'number' && m.role === 'user' && <button className="copy-reply" disabled={busy || uploading} onClick={() => editMessage(m)}>Edit question</button>}{typeof m.id === 'number' && m.role === 'assistant' && messages[index - 1]?.role === 'user' && <button className="copy-reply" disabled={busy || uploading} onClick={e => send(e, messages[index - 1])}>Regenerate reply</button>}{m.role === 'assistant' && m.content && m.id !== 'pending-ai' && <button className="copy-reply" onClick={() => copy(m)}>{copied === m.id ? 'Copied' : 'Copy reply'}</button>}{active && m.role==='assistant' && typeof m.id==='number' && <>
+            <button className="copy-reply" onClick={()=>setCanvas({id:active,value:studio.state.canvases?.[active + ":" + m.id] ?? m.content, source:m.id})}>Open canvas</button>
+            {['Helpful','Unhelpful'].map(v=><button key={v} className="copy-reply" aria-pressed={studio.state.votes?.[m.id]===v} onClick={()=>studio.update(old=>({votes:{...old.votes,[m.id]:old.votes?.[m.id]===v?'':v}}))}>{v}</button>)}</>}
+            {m.role==='assistant' && m.content && m.id!=='pending-ai' && <Listen text={m.content} fail={setError}/>}</article>)}
         </section>}
         <div ref={bottom} />
       </div>
-      <div className="composer-area">
+      <div className="composer-area">{away && <button onClick={()=>{followReply.current=true;scrollArea.current.scrollTop=scrollArea.current.scrollHeight;setAway(false)}}>↓ Latest reply</button>}
         {error && <div className="chat-error" role="alert"><span>{error}</span><button aria-label="Dismiss message" onClick={() => setError('')}>Dismiss</button></div>}
         {user && status?.configured === false && <div className="connection-notice">Atlas AI is ready for setup. {status.provider === 'local' ? 'Start Atlas Local on this computer, then refresh this page.' : 'Ask the app owner to connect OpenAI to enable replies.'}</div>}
         {studio.storageError && <p role="alert">Browser storage unavailable. Drafts and tools may not persist.</p>}
@@ -413,8 +423,9 @@ export default function Chat() {
         <p className="composer-footnote">Atlas can make mistakes. Check important information.<span>{preferences.enterToSend ? 'Enter to send · Shift + Enter for a new line' : 'Enter for a new line · Click Send to submit'}</span></p>
       </div>
     </main>
+    {canvas && canvas.id===active && <Canvas key={canvas.id+":"+canvas.source} initial={canvas.value} close={()=>setCanvas(null)} save={value=>studio.update(old=>({canvases:{...old.canvases,[active + ":" + canvas.source]:value}}))}/>}
     {panel === 'studio' && <Studio openChat={selectChat} busy={busy || uploading} studio={studio} close={()=>setPanel(null)} insert={setDraft} active={active} project={project} chooseProject={setProject} draft={draft} chats={chats} temporary={temporary}/>}
-    {panel && panel!=='studio' && <WorkspacePanel section={panel} onClose={() => setPanel(null)} preferences={preferences} changePreferences={changePreferences} status={status} chats={chats} onRestored={loadList} onStatus={setStatus} busy={busy || uploading} />}
+    {panel && panel!=='studio' && <WorkspacePanel extras={<Options studio={studio} chats={chats}/>} section={panel} onClose={() => setPanel(null)} preferences={preferences} changePreferences={changePreferences} status={status} chats={chats} onRestored={loadList} onStatus={setStatus} busy={busy || uploading} />}
     {dialog && <div className="dialog-backdrop"><form className="chat-dialog" role="dialog" aria-modal="true" aria-labelledby="dialog-title" onSubmit={applyDialog} onKeyDown={e => {
       if (e.key === 'Escape') setDialog(null)
       if (e.key === 'Tab') {

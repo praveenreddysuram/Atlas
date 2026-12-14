@@ -651,3 +651,11 @@ button:disabled { cursor: not-allowed; opacity: .5; }
 .code-block code { color:#e6edf3; }
 .chat-message .copy-reply + .copy-reply { margin-left:14px; }
 @media(max-width:520px){.composer-model .model-spark {display:none}.composer-model {font-size:11px;gap:4px}.voice-tool {font-size:11px;padding:7px}}
+@media(min-width:721px){.sidebar-collapsed .chat-sidebar{display:none}}
+@media(max-width:720px){.collapse-nav{display:none}.canvas-pane{position:fixed;inset:0;z-index:25}}
+.canvas-pane{width:min(420px,100%);padding:18px;background:var(--surface);color:var(--text);display:flex;flex-direction:column;gap:12px}
+.canvas-pane header{display:flex;justify-content:space-between}.canvas-pane textarea{flex:1;resize:none;background:var(--page);color:var(--text);padding:12px;font:inherit}
+[data-pattern=Dots] .chat-scroll{background-image:radial-gradient(var(--pattern-color) 1px,transparent 1px);background-size:22px 22px}
+[data-pattern=Grid] .chat-scroll{background-image:linear-gradient(to right,color-mix(in srgb,var(--pattern-color) 25%,transparent) 1px,transparent 1px),linear-gradient(to bottom,color-mix(in srgb,var(--pattern-color) 25%,transparent) 1px,transparent 1px);background-size:28px 28px}
+[data-font=Serif] .message-content{font-family:Georgia,serif}[data-font=Monospace] .message-content{font-family:Consolas,monospace}
+.copy-reply[aria-pressed=true]{color:var(--accent);font-weight:bold;text-decoration:underline}
