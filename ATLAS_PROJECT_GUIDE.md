@@ -350,3 +350,12 @@ Settings includes response style, reply language, chat font, background pattern 
 Use Open canvas below a saved reply to edit a document or code alongside the chat and download it as Markdown. Each reply has its own editor. Summary opens a selection of key sentences from the complete saved conversation. Canvas edits and Helpful or Unhelpful ratings are stored for the signed-in account in this browser. Use the sidebar toggle on desktop and Latest reply after scrolling up.
 
 On Windows the Atlas AI Assistant desktop shortcut starts local services and opens an Edge app window. It requires the installed project dependencies and models. Closing the window leaves the local services running for the next launch. To recreate the shortcut after moving the project, run npm run desktop:install from its new location.
+
+
+## Sources, recovery and regional language controls
+
+Open Sources below a new document-assisted reply to inspect the retrieved passage. The text viewer highlights the excerpt and allows page changes. Newly uploaded PDFs also show the original PDF page. Source links identify passages provided to the model, rather than independently verified claims. Use + in an existing chat to select earlier documents together or upload new files. Search snippets open and highlight the matching turn, loading older history as needed.
+
+Delete moves a chat to Trash. Undo restores the last deletion and the sidebar Trash dialog restores older deletions. Settings backups now include trash, sources, available original attachments, and this account's browser workspace and preferences. Browser settings from an imported backup are applied after reload. Restore accepts files up to 128 MB. Older files whose original bytes were discarded retain only their saved text.
+
+Settings > Menus and dictation switches core sidebar and composer labels and selects English, Hindi or Telugu for local speech recognition. Detailed tools and settings still use English. Reply language is independently configurable. Fresh installations need npm run setup:features to install the multilingual Whisper model.

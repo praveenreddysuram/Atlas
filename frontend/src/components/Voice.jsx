@@ -2,7 +2,7 @@ import { useEffect, useRef, useState } from 'react'
 import { chatApi } from '../api.js'
 import { fileData } from '../files.js'
 
-export function Dictate({append,fail,disabled}) {
+export function Dictate({append,fail,disabled,language}) {
   const [phase,setPhase] = useState('')
   const capture = useRef(null)
   useEffect(()=>()=>{ capture.current?.close(); capture.current=null },[])
@@ -37,7 +37,7 @@ export function Dictate({append,fail,disabled}) {
         try {
           const samples = new Float32Array(await new Blob(chunks).arrayBuffer()).slice(0,480000)
           if (!samples.length || samples.reduce((sum,x)=>sum+x*x,0)/samples.length<0.000004) throw new Error('No speech detected. Try speaking closer to your microphone.')
-          const result = await chatApi.dictate(await fileData(new Blob([samples])))
+          const result = await chatApi.dictate(await fileData(new Blob([samples])),language)
           if (capture.current===session && result.text) append(result.text)
         } catch(e) { if (capture.current===session) fail(e.message) }
         finally { if (capture.current===session) { capture.current=null;setPhase('') } }

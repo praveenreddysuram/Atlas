@@ -51,8 +51,12 @@ export const authApi = {
 }
 
 export const chatApi = {
+  trash:()=>request('/chats/trash'),
+  undo:id=>request('/chats/'+id+'/undo',{method:'POST',body:'{}'}),
+  library:id=>request('/chats/'+id+'/library'),
+  preview:(id,file)=>request('/chats/'+id+'/preview/'+file),
   projectFiles: () => request('/chats/project-files'),
-  dictate: audio => request('/chats/dictate', {method:'POST', body:JSON.stringify({audio})}),
+  dictate: (audio,language) => request('/chats/dictate', {method:'POST', body:JSON.stringify({audio,language})}),
   temporary: (turns,assistant,signal) => request('/chats/temporary', {method:'POST', signal, body:JSON.stringify({turns,assistant})}),
   search: q => request('/chats/search?q=' + encodeURIComponent(q)),
   models: () => request('/chats/models'),

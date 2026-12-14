@@ -5,6 +5,7 @@ import { download } from '../files.js'
 export function Options({studio,chats}) {
   const {state,update}=studio
   const settings=[
+    ['interfaceLanguage','Menus and dictation',['English','Telugu','Hindi']],
     ['style','Response style',['Automatic','Concise','Detailed','Professional','Beginner-friendly']],
     ['language','Reply language',['Automatic','English','Telugu','Hindi','Spanish','French','German','Tamil']],
     ['background','Chat background',['Theme default','Dots','Grid']],

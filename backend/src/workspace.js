@@ -12,13 +12,40 @@ export function installWorkspaceRoutes(router, owned, conversationQuery) {
   db.exec('CREATE TABLE IF NOT EXISTS visual_inputs (documentId TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, bytes BLOB NOT NULL)')
   db.exec('CREATE INDEX IF NOT EXISTS document_prompt ON documents(conversationId,messageId)')
   db.exec('CREATE TABLE IF NOT EXISTS binary_files (documentId TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, bytes BLOB NOT NULL)')
+  db.exec('CREATE TABLE IF NOT EXISTS originals (documentId TEXT PRIMARY KEY REFERENCES documents(id) ON DELETE CASCADE, bytes BLOB NOT NULL); CREATE TABLE IF NOT EXISTS citations (messageId INTEGER REFERENCES messages(id) ON DELETE CASCADE,documentId TEXT REFERENCES documents(id) ON DELETE CASCADE,name TEXT,page INTEGER,excerpt TEXT)')
+  router.get('/trash', (req,res)=>res.json({chats:db.prepare('SELECT id,title FROM conversations JOIN trash ON conversationId=id WHERE userId=?').all(req.userId)}))
+  router.post('/:id/undo',(req,res)=>{
+    const row=db.prepare('DELETE FROM trash WHERE conversationId IN (SELECT id FROM conversations WHERE id=? AND userId=?)').run(req.params.id,req.userId)
+    res.status(row.changes?200:404).json({restored:!!row.changes})
+  })
+  router.get('/:id/pdf/:file',(req,res)=>{
+    const row=owned(req.params.id,req.userId) && db.prepare('SELECT name,bytes FROM documents JOIN originals ON documentId=documents.id WHERE conversationId=? AND documents.id=?').get(req.params.id,req.params.file)
+    if(!row || !/\.pdf$/i.test(row.name))return res.sendStatus(404)
+    res.type('application/pdf').send(Buffer.from(row.bytes))
+  })
+  router.get('/:id/library',(req,res)=>{
+    if(!owned(req.params.id,req.userId)) return res.sendStatus(404)
+    res.json({files:db.prepare('SELECT id,name FROM documents WHERE conversationId=? AND messageId IS NOT NULL AND pages<>?').all(req.params.id,'[]')})
+  })
+  router.get('/:id/preview/:file',(req,res)=>{
+    const doc=owned(req.params.id,req.userId) && db.prepare('SELECT name,pages FROM documents WHERE conversationId=? AND id=?').get(req.params.id,req.params.file)
+    if(!doc)return res.sendStatus(404)
+    res.json({name:doc.name,pages:JSON.parse(doc.pages),pdf: /\.pdf$/i.test(doc.name) && !!db.prepare('SELECT 1 FROM originals WHERE documentId=?').get(req.params.file)})
+  })
   const pending = id => db.prepare('SELECT id,name,EXISTS(SELECT 1 FROM binary_files WHERE documentId=documents.id) AS downloadOnly FROM documents WHERE conversationId=? AND messageId IS NULL').all(id)
   const messageIds = id => db.prepare('SELECT id FROM messages WHERE conversationId=? ORDER BY id').all(id).map(row => row.id)
   const allMessages = id => db.prepare('SELECT role,content,createdAt FROM messages WHERE conversationId=? ORDER BY id').all(id)
   const docs = id => db.prepare('SELECT * FROM documents WHERE conversationId=?').all(id)
+  function storedBytes(id){
+    for(const kind of ['originals','visual_inputs','binary_files']){
+      const row=db.prepare('SELECT bytes FROM '+kind+' WHERE documentId=?').get(id)
+      if(row)return {kind,base64:Buffer.from(row.bytes).toString('base64')}
+    }
+    return {}
+  }
   const working = () => db.prepare('SELECT 1 FROM chat_jobs WHERE expiresAt>?').get(Date.now())
   router.get('/project-files', (req,res) => {
-    const files = db.prepare('SELECT d.id,d.name,d.conversationId,c.title FROM documents d JOIN conversations c ON d.conversationId=c.id WHERE c.userId=? ORDER BY d.createdAt DESC').all(req.userId)
+    const files = db.prepare('SELECT d.id,d.name,d.conversationId,c.title FROM documents d JOIN conversations c ON d.conversationId=c.id WHERE c.userId=? AND c.id NOT IN (SELECT conversationId FROM trash) ORDER BY d.createdAt DESC').all(req.userId)
     res.json({files})
   })
   router.get('/models', (req, res) => res.json(modelInfo()))
@@ -32,23 +59,24 @@ export function installWorkspaceRoutes(router, owned, conversationQuery) {
     if (!q) return res.json({ conversations: [] })
     const matches = db.prepare(conversationQuery + ` WHERE c.userId=? AND (instr(lower(c.title),lower(?))>0 OR EXISTS (SELECT 1 FROM messages m WHERE m.conversationId=c.id AND instr(lower(m.content),lower(?))>0)) ORDER BY c.updatedAt DESC LIMIT 100`).all(req.userId, q, q)
     res.json({ conversations: matches.map(c => {
-      const match = db.prepare('SELECT content FROM messages WHERE conversationId=? AND instr(lower(content),lower(?))>0 ORDER BY id DESC LIMIT 1').get(c.id, q)
+      const match = db.prepare('SELECT id,content FROM messages WHERE conversationId=? AND instr(lower(content),lower(?))>0 ORDER BY id DESC LIMIT 1').get(c.id, q)
       const index = match?.content.toLowerCase().indexOf(q.toLowerCase()) || 0
-      return { ...c, snippet: match ? match.content.slice(Math.max(0, index - 40), index + 160) : '' }
+      return { ...c, matchId:match?.id, snippet: match ? match.content.slice(Math.max(0, index - 40), index + 160) : '' }
     }) })
   })
   router.get('/backup', (req, res) => {
-    const conversations = db.prepare(conversationQuery + ' WHERE c.userId=? ORDER BY c.createdAt').all(req.userId)
-    res.json({ format: 'atlas-backup', version: 1, createdAt: new Date().toISOString(), conversations: conversations.map(c => ({ title: c.title, pinned: !!c.pinned, archived: !!c.archived, messages: allMessages(c.id), documents: docs(c.id).filter(d => d.pages !== '[]').map(d => ({ name: d.name, messageIndex: d.messageId == null ? null : messageIds(c.id).indexOf(d.messageId), pages: JSON.parse(d.pages) })) })) })
+    const conversations = db.prepare('SELECT c.*,p.pinned,p.archived,t.conversationId AS trashed FROM conversations c LEFT JOIN conversation_preferences p ON p.conversationId=c.id LEFT JOIN trash t ON t.conversationId=c.id WHERE c.userId=? ORDER BY c.createdAt').all(req.userId)
+    res.json({ format: 'atlas-backup', version: 1, createdAt: new Date().toISOString(), conversations: conversations.map(c => ({ originalId:c.id, oldMessages:messageIds(c.id), trashed:!!c.trashed, title: c.title, pinned: !!c.pinned, archived: !!c.archived, messages: allMessages(c.id), documents: docs(c.id).map(d => ({ ...storedBytes(d.id), oldId:d.id, citations:db.prepare('SELECT messageId,page,excerpt FROM citations WHERE documentId=?').all(d.id), name: d.name, messageIndex: d.messageId == null ? null : messageIds(c.id).indexOf(d.messageId), pages: JSON.parse(d.pages) })) })) })
   })
   router.post('/restore', (req, res) => {
     const backup = req.body
     const text = (value, max) => typeof value === 'string' && value.trim().length > 0 && value.length <= max
     if (backup?.format !== 'atlas-backup' || backup.version !== 1 || !Array.isArray(backup.conversations) || backup.conversations.length > 1000) return res.status(400).json({ error: 'Choose an Atlas version 1 backup with at most 1,000 conversations.' })
     for (const c of backup.conversations) {
-      if (!c || !text(c.title, 100) || typeof c.pinned !== 'boolean' || typeof c.archived !== 'boolean' || !Array.isArray(c.messages) || c.messages.length > 10000 || c.messages.length % 2 !== 0 || c.messages.some((m, i) => !m || m.role !== (i % 2 ? 'assistant' : 'user') || !text(m.content, 200000)) || !Array.isArray(c.documents) || c.documents.some(d => !d || (d.messageIndex != null && (!Number.isInteger(d.messageIndex) || c.messages[d.messageIndex]?.role !== 'user')) || !text(d.name, 200) || !Array.isArray(d.pages) || !d.pages.length || d.pages.length > 100 || d.pages.some(p => typeof p !== 'string') || d.pages.join('').length > 500000)) return res.status(400).json({ error: 'Backup content is invalid. Nothing was restored.' })
+      if (!c || !text(c.title, 100) || typeof c.pinned !== 'boolean' || typeof c.archived !== 'boolean' || !Array.isArray(c.messages) || c.messages.length > 10000 || c.messages.length % 2 !== 0 || c.messages.some((m, i) => !m || m.role !== (i % 2 ? 'assistant' : 'user') || !text(m.content, 200000)) || !Array.isArray(c.documents) || c.documents.some(d => !d || (d.messageIndex != null && (!Number.isInteger(d.messageIndex) || c.messages[d.messageIndex]?.role !== 'user')) || !text(d.name, 200) || !Array.isArray(d.pages) || (!d.pages.length && !d.base64) || (d.base64 != null && (typeof d.base64!=='string' || d.base64.length>7000000 || !['originals','visual_inputs','binary_files'].includes(d.kind))) || d.pages.length > 100 || d.pages.some(p => typeof p !== 'string') || d.pages.join('').length > 500000)) return res.status(400).json({ error: 'Backup content is invalid. Nothing was restored.' })
     }
     const now = new Date().toISOString()
+    const conversationIds={}, restoredMessages={}
     db.exec('BEGIN IMMEDIATE')
     try {
       for (const c of backup.conversations) {
@@ -57,9 +85,18 @@ export function installWorkspaceRoutes(router, owned, conversationQuery) {
         db.prepare('INSERT INTO conversation_preferences VALUES (?,?,?)').run(id, Number(c.pinned), Number(c.archived))
         for (const m of c.messages) db.prepare('INSERT INTO messages (conversationId,role,content,createdAt) VALUES (?,?,?,?)').run(id, m.role, m.content, now)
         const ids = messageIds(id)
-        for (const d of c.documents) db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?)').run(randomUUID(), id, d.name, JSON.stringify(d.pages), now, ids[d.messageIndex] ?? null)
+        conversationIds[c.originalId]=id
+        if(c.trashed)db.prepare('INSERT INTO trash VALUES (?)').run(id)
+        const mapped=new Map((Array.isArray(c.oldMessages)?c.oldMessages:[]).map((old,i)=>[old,ids[i]]))
+        Object.assign(restoredMessages,Object.fromEntries(mapped))
+        for(const d of c.documents){
+          const file=randomUUID()
+          db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?)').run(file,id,d.name,JSON.stringify(d.pages),now,ids[d.messageIndex]??null)
+          if(d.base64)db.prepare('INSERT INTO '+d.kind+' VALUES (?,?)').run(file,Buffer.from(d.base64,'base64'))
+          for(const ref of Array.isArray(d.citations)?d.citations:[])if(mapped.has(ref.messageId)&&typeof ref.excerpt==='string'&&Number.isInteger(ref.page))db.prepare('INSERT INTO citations VALUES (?,?,?,?,?)').run(mapped.get(ref.messageId),file,d.name,ref.page,ref.excerpt)
+        }
       }
-      db.exec('COMMIT'); res.json({ restored: backup.conversations.length })
+      db.exec('COMMIT'); res.json({ restored: backup.conversations.length, conversationIds, restoredMessages })
     } catch (error) { db.exec('ROLLBACK'); throw error }
   })
   router.get('/:id/export', (req, res) => {
@@ -84,6 +121,7 @@ export function installWorkspaceRoutes(router, owned, conversationQuery) {
         const mapped = d.messageId === target.id ? null : copied[original.indexOf(d.messageId)]
         const copyId = randomUUID()
         db.prepare('INSERT INTO documents VALUES (?,?,?,?,?,?)').run(copyId, id, d.name, d.pages, now, mapped)
+        db.prepare('INSERT INTO originals SELECT ?,bytes FROM originals WHERE documentId=?').run(copyId,d.id)
         db.prepare('INSERT INTO visual_inputs SELECT ?,bytes FROM visual_inputs WHERE documentId=?').run(copyId,d.id)
         db.prepare('INSERT INTO binary_files SELECT ?,bytes FROM binary_files WHERE documentId=?').run(copyId, d.id)
       }
@@ -110,6 +148,7 @@ export function installWorkspaceRoutes(router, owned, conversationQuery) {
       if (!owned(req.params.id, req.userId) || pending(req.params.id).length >= 5) return res.status(409).json({ error: 'Conversation changed. Try again.' })
       const id = randomUUID()
       db.prepare('INSERT INTO documents (id,conversationId,name,pages,createdAt) VALUES (?,?,?,?,?)').run(id, req.params.id, name, JSON.stringify(pages), new Date().toISOString())
+      if (pages.length && !/\.(png|jpe?g)$/i.test(name)) db.prepare('INSERT INTO originals VALUES (?,?)').run(id,Buffer.from(data,'base64'))
       if (/\.(png|jpe?g)$/i.test(name)) db.prepare('INSERT INTO visual_inputs VALUES (?,?)').run(id, Buffer.from(data,'base64'))
       else if (!pages.length) db.prepare('INSERT INTO binary_files VALUES (?,?)').run(id, Buffer.from(data, 'base64'))
       res.status(201).json({ document: { id, name, downloadOnly: !pages.length && !/\.(png|jpe?g)$/i.test(name) } })

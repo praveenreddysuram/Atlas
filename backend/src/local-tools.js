@@ -7,18 +7,20 @@ const root = fileURLToPath(new URL('../../.tools/local-ai/', import.meta.url))
 const features = path.join(root, 'features')
 const models = new Map()
 async function pipeline(task, name) {
-  if (!models.has(task)) models.set(task, (async () => {
+  const key = task + name
+  if (!models.has(key)) models.set(key, (async () => {
     const { env, pipeline } = await import('@huggingface/transformers')
     env.allowRemoteModels = false
     env.localModelPath = features + path.sep
     return pipeline(task, 'Xenova/' + name, { dtype: 'q8', local_files_only: true, session_options: { intraOpNumThreads: 2 } })
-  })().catch(error => { models.delete(task); throw error }))
-  return models.get(task)
+  })().catch(error => { models.delete(key); throw error }))
+  return models.get(key)
 }
-export async function transcribe(bytes) {
-  const asr = await pipeline('automatic-speech-recognition', 'whisper-tiny.en')
+export async function transcribe(bytes, language) {
+  const multilingual = ['telugu','hindi'].includes(language)
+  const asr = await pipeline('automatic-speech-recognition', multilingual?'whisper-tiny':'whisper-tiny.en')
   const samples = new Float32Array(bytes.buffer.slice(bytes.byteOffset, bytes.byteOffset + bytes.length))
-  const result = await asr(samples, { max_new_tokens: 160 })
+  const result = await asr(samples, { max_new_tokens: 160, ...(multilingual?{language,task:'transcribe'}:{}) })
   return result.text.trim()
 }
 export async function semanticRank(chunks, question) {

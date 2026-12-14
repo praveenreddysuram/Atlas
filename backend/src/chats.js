@@ -21,11 +21,12 @@ db.exec(`CREATE TABLE IF NOT EXISTS conversations (
 db.exec(`CREATE TABLE IF NOT EXISTS conversation_preferences (
   conversationId TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE,
   pinned INTEGER NOT NULL DEFAULT 0, archived INTEGER NOT NULL DEFAULT 0);`)
-const conversationQuery = 'SELECT c.*, COALESCE(p.pinned,0) AS pinned, COALESCE(p.archived,0) AS archived FROM conversations c LEFT JOIN conversation_preferences p ON p.conversationId=c.id'
+db.exec('CREATE TABLE IF NOT EXISTS trash (conversationId TEXT PRIMARY KEY REFERENCES conversations(id) ON DELETE CASCADE)')
+const conversationQuery = 'SELECT c.*, COALESCE(p.pinned,0) AS pinned, COALESCE(p.archived,0) AS archived FROM (SELECT * FROM conversations WHERE id NOT IN (SELECT conversationId FROM trash)) c LEFT JOIN conversation_preferences p ON p.conversationId=c.id'
 export const chatRouter = Router()
 function withAttachments(messages) {
   const files = db.prepare('SELECT id,name,EXISTS(SELECT 1 FROM binary_files WHERE documentId=documents.id) AS downloadOnly FROM documents WHERE conversationId=? AND messageId=?')
-  return messages.map(m => m.role === 'user' ? { ...m, attachments: files.all(m.conversationId, m.id) } : m)
+  return messages.map(m => m.role === 'user' ? { ...m, attachments: files.all(m.conversationId, m.id) } : {...m,sources:db.prepare('SELECT documentId,name,page,excerpt FROM citations WHERE messageId=?').all(m.id)})
 }
 function latestFiles(id, includePages = false) {
   const columns = includePages ? 'id,name,pages' : 'id,name'
@@ -110,7 +111,7 @@ chatRouter.post('/dictate', async (req,res) => {
   if (!audio?.length || audio.length % 4 || audio.length > 16000*4*30) return res.status(400).json({error:'Record up to 30 seconds.'})
   if (listening) return res.status(429).json({error:'Another recording is being transcribed.'})
   listening = true
-  try { res.json({text:await transcribe(audio)}) }
+  try { res.json({text:await transcribe(audio,req.body.language)}) }
   catch { res.status(503).json({error:'Local dictation unavailable. Run npm run setup:features.'}) }
   finally { listening = false }
 })
@@ -165,7 +166,7 @@ chatRouter.patch('/:id', (req, res) => {
   res.json({ conversation: owned(req.params.id, req.userId) })
 })
 chatRouter.delete('/:id', (req, res) => {
-  const result = db.prepare('DELETE FROM conversations WHERE id=? AND userId=?').run(req.params.id, req.userId)
+  const result = db.prepare('INSERT OR IGNORE INTO trash SELECT id FROM conversations WHERE id=? AND userId=?').run(req.params.id, req.userId)
   if (!result.changes) return res.status(404).json({ error: 'Conversation not found.' })
   res.json({ message: 'Conversation deleted.' })
 })
@@ -202,9 +203,16 @@ chatRouter.post('/:id/messages', async (req, res) => {
       recent.unshift(...pair.map(({ role, content }) => ({ role, content })))
       size += length
     }
-    if (documents.length && aiProvider() !== 'local') throw new Error('Documents require local mode')
-    const files = documents.length || aiProvider() !== 'local' ? documents : latestFiles(conversation.id, true)
-    const sources = await relevantFiles(files, content)
+    if ((documents.length || req.body.selectedIds?.length) && aiProvider() !== 'local') throw new Error('Documents require local mode')
+    const files = documents.length || req.body.selectedIds?.length || aiProvider() !== 'local' ? documents : latestFiles(conversation.id, true)
+    const picks=req.body.selectedIds || []
+    if (!Array.isArray(picks) || picks.length>5) throw new Error('Invalid file selection')
+    for(const pick of picks){
+      const file=db.prepare('SELECT * FROM documents WHERE conversationId=? AND id=? AND messageId IS NOT NULL').get(conversation.id,pick)
+      if (!file) throw new Error('File unavailable')
+      if(!files.some(d=>d.id===file.id)) files.push(file)
+    }
+    const sources = files.length>1 ? (await Promise.all(files.map(async file=>(await relevantFiles([file],content)).slice(0,Math.max(1,Math.floor(6/files.length)))))).flat() : await relevantFiles(files, content)
     const photos = files.map(file => ({file, image: db.prepare('SELECT bytes FROM visual_inputs WHERE documentId=?').get(file.id)})).filter(item => item.image)
     for (const {file,image} of photos) {
       try {
@@ -248,7 +256,8 @@ chatRouter.post('/:id/messages', async (req, res) => {
         const result = db.prepare('UPDATE documents SET messageId=? WHERE id=? AND conversationId=? AND messageId IS NULL').run(prompt.lastInsertRowid, id, conversation.id)
         if (!result.changes) throw new Error('Attachment changed')
       }
-      insert.run(conversation.id, 'assistant', answer, now)
+      const reply=insert.run(conversation.id, 'assistant', answer, now)
+      for(const source of sources.filter(s=>s.documentId)) db.prepare('INSERT INTO citations VALUES (?,?,?,?,?)').run(reply.lastInsertRowid,source.documentId,source.name,source.page,source.content)
       db.prepare("UPDATE conversations SET title=CASE WHEN title='New chat' THEN ? ELSE title END, updatedAt=? WHERE id=?").run(title, now, conversation.id)
       db.exec('COMMIT')
     } catch (error) { db.exec('ROLLBACK'); throw error }

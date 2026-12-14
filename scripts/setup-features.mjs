@@ -12,6 +12,7 @@ function verified(file,key) {
 const common = ['config.json','tokenizer.json','tokenizer_config.json']
 const packages = {
   'Xenova/all-MiniLM-L6-v2': [...common,'onnx/model_quantized.onnx'],
+  'Xenova/whisper-tiny': [...common,'preprocessor_config.json','generation_config.json','onnx/encoder_model_quantized.onnx','onnx/decoder_model_merged_quantized.onnx'],
   'Xenova/whisper-tiny.en': [...common,'preprocessor_config.json','generation_config.json','onnx/encoder_model_quantized.onnx','onnx/decoder_model_merged_quantized.onnx'],
   'ggml-org/SmolVLM-256M-Instruct-GGUF': ['SmolVLM-256M-Instruct-Q8_0.gguf','mmproj-SmolVLM-256M-Instruct-Q8_0.gguf']
 }

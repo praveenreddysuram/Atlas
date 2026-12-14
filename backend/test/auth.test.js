@@ -174,7 +174,10 @@ test('Atlas conversations enforce ownership, stream replies, and preserve atomic
     assert.equal(db.prepare('SELECT count(*) AS n FROM chat_jobs').get().n, 0)
     assert.equal((await call('/' + id, 'PATCH', { title: 'My Atlas chat' })).status, 200)
     assert.equal((await call('/' + id, 'DELETE')).status, 200)
-    assert.equal(db.prepare('SELECT count(*) AS n FROM messages WHERE conversationId=?').get(id).n, 0)
+    assert.equal((await call('/'+id)).status,404)
+    assert.equal((await call('/'+id+'/undo','POST',{},otherCookie)).status,404)
+    assert.equal((await call('/'+id+'/undo','POST',{})).status,200)
+    assert.ok((await (await call('/'+id)).json()).messages.length)
     const paged = (await (await call('', 'POST', {})).json()).conversation.id
     const insert = db.prepare('INSERT INTO messages (conversationId,role,content,createdAt) VALUES (?,?,?,?)')
     for (let i = 0; i < 120; i++) insert.run(paged, i % 2 ? 'assistant' : 'user', `Message ${i}`, new Date().toISOString())
@@ -226,7 +229,8 @@ test('profile edits and conversation flags are persistent, validated, and owner 
   assert.equal((await (await request('me', undefined, cookie)).json()).user.name, 'Updated name')
   assert.equal((await (await request('me', undefined, otherCookie)).json()).user.name, user.name)
   await call(route, 'DELETE')
-  assert.equal(db.prepare('SELECT * FROM conversation_preferences WHERE conversationId=?').get(created.conversation.id), undefined)
+  assert.equal((await call(route+'/undo','POST',{})).status,200)
+  assert.equal((await (await call(route,'GET')).json()).conversation.pinned,1)
 })
 
 test('workspace branches, exports, content search, local documents and additive restore', async () => {

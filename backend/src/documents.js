@@ -17,7 +17,7 @@ export function retrieve(documents, question, all = false) {
     for (let start = 0; start < text.length; start += 1000) {
       const content = text.slice(start, start + 1200)
       const lower = content.toLowerCase()
-      result.push({ content, name: doc.name, page: page + 1, score: terms.reduce((sum, term) => sum + (lower.includes(term) ? 1 : 0), 0) })
+      result.push({ documentId:doc.id, content, name: doc.name, page: page + 1, score: terms.reduce((sum, term) => sum + (lower.includes(term) ? 1 : 0), 0) })
     }
     return result
   }))

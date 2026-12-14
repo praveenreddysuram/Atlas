@@ -47,6 +47,7 @@ test('documents, full-content search, export, branching, shortcuts and backup co
   })
   const picker = page.waitForEvent('filechooser')
   await page.getByRole('button', { name: 'Add files' }).click()
+  await page.getByRole('button',{name:'Upload new files'}).click()
   const chooser = await picker
   expect(chooser.isMultiple()).toBe(true)
   await chooser.setFiles({ name: 'notes.txt', mimeType: 'text/plain', buffer: Buffer.from('Local document content') })
@@ -62,7 +63,7 @@ test('documents, full-content search, export, branching, shortcuts and backup co
   const backupDownload = page.waitForEvent('download')
   await panel.getByRole('button', { name: 'Download backup' }).click()
   expect((await backupDownload).suggestedFilename()).toBe('atlas-backup.json')
-  await panel.getByLabel('Choose Atlas backup (up to 10 MB)').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)) })
+  await panel.getByLabel('Choose Atlas backup (up to 128 MB)').setInputFiles({ name: 'backup.json', mimeType: 'application/json', buffer: Buffer.from(JSON.stringify(fixture)) })
   await panel.getByRole('button', { name: 'Restore as new conversations' }).click()
   await expect(panel.getByText('Restored 1 conversations.', { exact: true })).toBeVisible()
   await page.screenshot({ path: testInfo.outputPath('advanced-settings.png') })
